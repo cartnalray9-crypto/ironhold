@@ -15,6 +15,17 @@ import {
   RES_KEYS,
   RES_META,
   SAVE_VERSION,
+  SUPPLIES,
+  SUPPLY_KEYS,
+  SUPPLY_USE_FROM,
+  TUTORIAL_STEPS,
+  FINAL_WAVE,
+  WORLD_COUNT,
+  WORLDS,
+  forkFor,
+  trapLoss,
+  waveFoe,
+  worldIndex,
   START_PLOTS,
   TOTAL_PLOTS,
   TRACKS,
@@ -43,6 +54,7 @@ import {
   unitTime,
   wavePower,
   waveReward,
+  waveStage,
   xpNeed,
   zoneHuntCost,
   zoneLoot,
@@ -51,6 +63,7 @@ import {
   zoneScoutCost,
   zoneScoutTime,
 } from './data';
+import type { SupplyKey } from './data';
 import type {
   Branch,
   Building,
@@ -247,7 +260,7 @@ export function newGame(name: string, joinCode?: string): GameState {
     s.buildings.push({ uid: uid(), kind, level: 1, island: 0, plot: PLOT_ORDER[i] });
   });
   pushLog(s, `You take command of ${s.alliance.name}. No shop, no VIP, no packages — only the work you put in.`, 'epic');
-  pushLog(s, 'Next: clear Wave 1, then merge two Level 1 Gold Mines to reach Level 2.', 'info');
+  pushLog(s, 'The first five waves are a tutorial: follow the step on the Map tab, then assault.', 'info');
   if (joinCode) addAlly(s, joinCode);
   return s;
 }
@@ -744,6 +757,7 @@ export function huntZone(s: GameState, zoneId: string): boolean {
     s.stats.hunts += 1;
     addHeroXp(s, 'combat', 16 + z.depth * 18);
     pushLog(s, `Cleared ${z.name} — the monster is down.`, 'ok');
+    if (Math.random() < 0.15) addSupply(s, SUPPLY_KEYS[s.stats.hunts % SUPPLY_KEYS.length]);
     const chance = Math.min(0.95, 0.35 + z.depth * 0.12);
     if (z.depth > 0 && Math.random() < chance) {
       const gear = rollGear(z.depth, Math.random);
@@ -761,14 +775,84 @@ export function huntZone(s: GameState, zoneId: string): boolean {
  * Campaign
  * ------------------------------------------------------------------ */
 
-export function attackWave(s: GameState): boolean {
+/** The tutorial step for the next wave, or null once the tutorial is over. */
+export function tutorialStep(s: GameState): { task: string; how: string; done: boolean } | null {
+  const wave = s.wavesCleared + 1;
+  const step = TUTORIAL_STEPS.find((t) => t.wave === wave);
+  if (!step) return null;
+  const has = (kind: BuildingKind) => s.buildings.filter((b) => b.kind === kind).length;
+  let done = true;
+  if (wave === 2) done = s.stats.gatherSeconds > 0 || s.jobs.some((j) => j.type === 'gather');
+  if (wave === 3) done = has('goldmine') >= 2 || s.stats.merges > 0;
+  if (wave === 4) done = s.stats.merges > 0;
+  if (wave === 5) done = has('research') > 0;
+  return { task: step.task, how: step.how, done };
+}
+
+export function supplyCount(s: GameState, key: SupplyKey): number {
+  return s.supplies?.[key] ?? 0;
+}
+
+function addSupply(s: GameState, key: SupplyKey, n = 1): void {
+  s.supplies = { ...s.supplies, [key]: supplyCount(s, key) + n };
+  pushLog(s, `${SUPPLIES[key].icon} ${SUPPLIES[key].name} saved to your cache — ${SUPPLIES[key].effect}.`, 'ok');
+}
+
+/** Pick a path at the fork before a tower. A trap costs troops and a stored supply; try again. */
+export function choosePath(s: GameState, index: number): boolean {
+  const wave = s.wavesCleared + 1;
+  const fork = forkFor(wave, s.seed);
+  if (!fork || !fork[index]) return false;
+  const st = s.paths?.[wave] ?? { tried: [], through: false };
+  if (st.through || st.tried.includes(index)) return st.through;
+  const next = { tried: [...st.tried, index], through: fork[index].safe };
+  s.paths = { ...s.paths, [wave]: next };
+  if (fork[index].safe) {
+    pushLog(s, `The ${fork[index].name} was clear. ${waveFoe(wave)} is ahead.`, 'ok');
+    return true;
+  }
+  const lost = applyLosses(s, trapLoss(wave));
+  const kept = SUPPLY_KEYS.find((k) => supplyCount(s, k) > 0);
+  if (kept) s.supplies = { ...s.supplies, [kept]: supplyCount(s, kept) - 1 };
+  pushLog(
+    s,
+    `Ambush on the ${fork[index].name}! Lost ${lost} unit${lost === 1 ? '' : 's'}${
+      kept ? ` and a ${SUPPLIES[kept].name}` : ''
+    }. Pick another path.`,
+    'warn',
+  );
+  return false;
+}
+
+export function pathOpen(s: GameState): boolean {
+  const wave = s.wavesCleared + 1;
+  return !forkFor(wave, s.seed) || !!s.paths?.[wave]?.through;
+}
+
+export function attackWave(s: GameState, use: SupplyKey[] = []): boolean {
   if (troopPower(s) <= 0) {
     pushLog(s, 'No army, no assault. Train troops first.', 'warn');
     return false;
   }
   const wave = s.wavesCleared + 1;
+  if (wave > FINAL_WAVE) {
+    pushLog(s, `All ${WORLD_COUNT} worlds conquered. More worlds are on the way.`, 'epic');
+    return false;
+  }
+  const tut = tutorialStep(s);
+  if (tut && !tut.done) {
+    pushLog(s, `Tutorial: ${tut.task} first. ${tut.how}`, 'warn');
+    return false;
+  }
+  if (!pathOpen(s)) {
+    pushLog(s, `The road forks before ${waveFoe(wave)}. Choose a path first.`, 'warn');
+    return false;
+  }
+  const stage = waveStage(wave);
+  const spend = wave >= SUPPLY_USE_FROM ? use.filter((k) => supplyCount(s, k) > 0) : [];
+  for (const k of spend) s.supplies = { ...s.supplies, [k]: supplyCount(s, k) - 1 };
   const enemy = wavePower(wave);
-  const mine = powerOf(s);
+  const mine = powerOf(s) * (spend.includes('banner') ? 1.3 : 1);
   const roll = 0.92 + Math.random() * 0.16;
   if (mine * roll >= enemy) {
     s.wavesCleared = wave;
@@ -776,7 +860,16 @@ export function attackWave(s: GameState): boolean {
     if (s.unlockedPlots < TOTAL_PLOTS) s.unlockedPlots += 1;
     s.stats.kills += 5;
     addHeroXp(s, 'combat', 18 + wave * 10);
-    pushLog(s, `Wave ${wave} broken. A new plot opens on the frontier.`, 'epic');
+    pushLog(s, `Wave ${wave} broken: ${waveFoe(wave)} defeated. A new plot opens on the frontier.`, 'epic');
+    const w = WORLDS[worldIndex(wave)];
+    if (wave === FINAL_WAVE) pushLog(s, `You conquered all ${WORLD_COUNT} worlds! More worlds are on the way.`, 'epic');
+    if (wave === w.last && WORLDS[worldIndex(wave) + 1]) {
+      pushLog(s, `${w.name} is conquered. The road to ${WORLDS[worldIndex(wave) + 1].name} is open.`, 'epic');
+      addSupply(s, SUPPLY_KEYS[worldIndex(wave) % SUPPLY_KEYS.length]);
+    }
+    if (stage.drops) addSupply(s, SUPPLY_KEYS[wave % SUPPLY_KEYS.length]);
+    const nextStage = waveStage(wave + 1);
+    if (nextStage !== stage) pushLog(s, `${stage.name} waves complete. ${nextStage.name} waves begin.`, 'epic');
     for (const isl of ISLANDS) {
       if (isl.id > 0 && s.wavesCleared === isl.needWaves) {
         pushLog(s, `${isl.name} can now be reached at Command Center Level ${isl.needHq}.`, 'ok');
@@ -784,8 +877,8 @@ export function attackWave(s: GameState): boolean {
     }
     return true;
   }
-  const lost = applyLosses(s, 0.22);
-  pushLog(s, `Wave ${wave} held. Lost ${lost} unit${lost === 1 ? '' : 's'} — rebuild and try again.`, 'warn');
+  const lost = spend.includes('medic') ? 0 : applyLosses(s, 0.22 * stage.lossMul);
+  pushLog(s, `${waveFoe(wave)} held at wave ${wave}. Lost ${lost} unit${lost === 1 ? '' : 's'} — rebuild and try again.`, 'warn');
   return false;
 }
 

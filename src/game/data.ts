@@ -303,12 +303,190 @@ export function unitTime(tier: number): number {
  * Campaign waves
  * ------------------------------------------------------------------ */
 
-export function wavePower(n: number): number {
-  return 42 * Math.pow(1.55, Math.max(0, n - 1));
+/* Worlds: 500 of them for now. To add the next set, raise WORLD_COUNT; names, monsters and towers
+ * are generated, and saves carry over because progress is just the number of waves cleared. World 1 has 20 waves (tutorial, beginner, easy); every later world has 15.
+ * You only reach the next world by breaking the gate tower at the end of the one you are in. */
+export const WORLD_COUNT = 500;
+const FIRST_WORLD_WAVES = 20;
+const WORLD_WAVES = 15;
+
+export function worldFirst(k: number): number {
+  return k <= 0 ? 1 : FIRST_WORLD_WAVES + 1 + (k - 1) * WORLD_WAVES;
 }
 
+export function worldLast(k: number): number {
+  return worldFirst(k + 1) - 1;
+}
+
+/** The last wave in the game right now; past it the campaign waits for the next set of worlds. */
+export const FINAL_WAVE = worldLast(WORLD_COUNT - 1);
+
+export function worldIndex(wave: number): number {
+  if (wave <= FIRST_WORLD_WAVES) return 0;
+  return Math.min(WORLD_COUNT - 1, 1 + Math.floor((wave - FIRST_WORLD_WAVES - 1) / WORLD_WAVES));
+}
+
+/**
+ * Difficulty stages. Tutorial waves can't be lost, and Beginner and Easy losses are lighter.
+ * Field supplies drop on the stages marked drops.
+ */
+export interface WaveStage {
+  key: string;
+  name: string;
+  first: number;
+  /** Share of the normal troop losses taken when an assault fails. */
+  lossMul: number;
+  drops: boolean;
+}
+
+export const WAVE_STAGES: WaveStage[] = [
+  { key: 'tutorial', name: 'Tutorial', first: 1, lossMul: 0, drops: true },
+  { key: 'beginner', name: 'Beginner', first: 6, lossMul: 0.5, drops: true },
+  { key: 'easy', name: 'Easy', first: 13, lossMul: 0.75, drops: true },
+  { key: 'normal', name: 'Normal', first: worldFirst(1), lossMul: 1, drops: false },
+  { key: 'hard', name: 'Hard', first: worldFirst(10), lossMul: 1, drops: false },
+  { key: 'veteran', name: 'Veteran', first: worldFirst(50), lossMul: 1, drops: false },
+  { key: 'elite', name: 'Elite', first: worldFirst(150), lossMul: 1, drops: false },
+  { key: 'legend', name: 'Legend', first: worldFirst(300), lossMul: 1, drops: false },
+];
+
+export function waveStage(n: number): WaveStage {
+  let st = WAVE_STAGES[0];
+  for (const x of WAVE_STAGES) if (n >= x.first) st = x;
+  return st;
+}
+
+/** Tutorial wave enemies, sized well under the six starting infantry (48 power). */
+const TUTORIAL_POWER = [14, 18, 22, 27, 32];
+
+/**
+ * Enemy power climbs fast through the first worlds and then more slowly, so all 500 worlds stay
+ * reachable with max-tier troops (wave 7,505 is about 30 million power). Towers hit 25% harder.
+ */
+export function wavePower(n: number): number {
+  const w = Math.max(1, Math.floor(n));
+  if (w <= TUTORIAL_POWER.length) return TUTORIAL_POWER[w - 1];
+  const p = 40 * Math.pow(w - TUTORIAL_POWER.length, 1.5);
+  return isTowerWave(w) ? p * 1.25 : p;
+}
+
+/** What each tutorial wave teaches; the assault unlocks once its step is done. */
+export const TUTORIAL_STEPS: { wave: number; task: string; how: string }[] = [
+  { wave: 1, task: 'Assault your first wave', how: 'Your six starting infantry are enough. Tap Assault below.' },
+  { wave: 2, task: 'Send a gather run', how: 'On Base, scroll to Gathering Parties and send one out for 1 minute.' },
+  { wave: 3, task: 'Build a second Gold Mine', how: 'On Base, tap an empty plot and build a Gold Mine.' },
+  { wave: 4, task: 'Merge two structures', how: 'Tap one of your two Level 1 Gold Mines and choose Merge.' },
+  { wave: 5, task: 'Build a Research Center', how: 'On Base, tap an empty plot and build a Research Center.' },
+];
+
+/* Each world has its own monsters and towers. Before each tower the road forks; one path is safe
+ * and the others are traps that cost troops and a stored supply. The signs tell you which is which. */
+export interface WorldDef {
+  name: string;
+  first: number;
+  last: number;
+  monsters: string[];
+  towers: string[];
+}
+
+const LANDS = ['Ember', 'Frost', 'Ash', 'Storm', 'Thorn', 'Iron', 'Mist', 'Sun', 'Shadow', 'Coral',
+  'Bone', 'Glass', 'Moss', 'Dune', 'Salt', 'Rust', 'Star', 'Venom', 'Cloud', 'Obsidian'];
+const PLACES = ['wild Shore', 'march', 'en Reach', 'crown', 'vale', 'hold Peaks', 'fen', 'spire Desert',
+  'wood', 'deep', 'fall', 'reach Isles', 'mere', 'gate Canyon', 'moor', 'rift', 'haven', 'barrens',
+  'peak', 'tide', 'field', 'grove', 'wastes', 'cliffs', 'hollow'];
+const BEASTS = ['Rats', 'Hounds', 'Crawlers', 'Imps', 'Boars', 'Wolves', 'Wraiths', 'Trolls', 'Stalkers',
+  'Wyrms', 'Raiders', 'Golems', 'Bats', 'Serpents', 'Knights', 'Drakes', 'Giants', 'Reavers', 'Eels',
+  'Titans', 'Spiders', 'Ghouls', 'Harpies', 'Ogres', 'Basilisks'];
+const ROMAN = ['', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'];
+const TOWER_KINDS = ['Spire', 'Keep', 'Citadel', 'Bastion', 'Watchtower', 'Fortress'];
+
+function makeWorld(k: number): WorldDef {
+  const land = LANDS[k % LANDS.length];
+  const place = PLACES[Math.floor(k / LANDS.length) % PLACES.length];
+  // 20 lands x 25 places = 500 names; later sets of 500 get a numeral (Emberwild Shore II)
+  const set = Math.floor(k / (LANDS.length * PLACES.length));
+  const name = set ? `${land}${place} ${ROMAN[set] ?? set + 1}` : `${land}${place}`;
+  const monsters = Array.from({ length: 5 }, (_, i) => `${land} ${BEASTS[(k * 7 + i * 5) % BEASTS.length]}`);
+  const towers = [
+    `${land} ${TOWER_KINDS[k % TOWER_KINDS.length]}`,
+    `${land} ${TOWER_KINDS[(k + 3) % TOWER_KINDS.length]}`,
+    `${name} Gate`,
+  ];
+  return { name, first: worldFirst(k), last: worldLast(k), monsters, towers };
+}
+
+export const WORLDS: WorldDef[] = Array.from({ length: WORLD_COUNT }, (_, k) => makeWorld(k));
+
+/** Tower waves: every 5th wave from 10, plus the last wave of each world (its gate). */
+export function isTowerWave(n: number): boolean {
+  const w = WORLDS[worldIndex(n)];
+  return n === w.last || (n >= 10 && n % 5 === 0);
+}
+
+/** What you face on wave n: a monster pack, or one of the world's towers. */
+export function waveFoe(n: number): string {
+  const wi = worldIndex(n);
+  const w = WORLDS[wi];
+  if (isTowerWave(n)) {
+    if (n === w.last) return w.towers[w.towers.length - 1];
+    return w.towers[n < w.last - 5 ? 0 : 1];
+  }
+  return w.monsters[(n - w.first) % w.monsters.length];
+}
+
+export const PATH_NAMES = [
+  ['Ridge Trail', 'Marsh Road', 'Old Bridge'],
+  ['Pine Hollow', 'Cliff Stair', 'River Ford'],
+  ['Canyon Run', 'Sunken Way', 'Watch Hill'],
+];
+const SAFE_SIGNS = [
+  'Your scouts walked this way and came back.',
+  'Fresh cart tracks run both ways.',
+  'Birds are singing along the road.',
+  'An old friendly banner still flies here.',
+];
+const TRAP_SIGNS = [
+  'Tracks lead in. None come back out.',
+  'The grass is trampled flat and nobody is in sight.',
+  'Broken arrows lie scattered on the road.',
+  'It is silent. Not even birds.',
+  'Smoke rises from behind the rocks.',
+  'A dropped helmet, still warm.',
+];
+
+/** The fork before tower wave n: three paths, one safe, chosen from the save's seed. */
+export function forkFor(n: number, seed: number): { name: string; sign: string; safe: boolean }[] | null {
+  if (!isTowerWave(n) || n <= TUTORIAL_POWER.length) return null;
+  const h = (k: number) => Math.abs(Math.imul(seed ^ (n * 2654435761), 2246822519 + k * 97) >>> 0);
+  const safe = h(1) % 3;
+  const names = PATH_NAMES[n % PATH_NAMES.length];
+  return names.map((name, i) => ({
+    name,
+    safe: i === safe,
+    sign: i === safe ? SAFE_SIGNS[h(2) % SAFE_SIGNS.length] : TRAP_SIGNS[(h(3) + i) % TRAP_SIGNS.length],
+  }));
+}
+
+/** A wrong path costs this share of your troops (lighter in the first world) and one stored supply. */
+export function trapLoss(n: number): number {
+  return worldIndex(n) === 0 ? 0.1 : 0.2;
+}
+
+/* Field supplies: earned on early waves and hunts, saved in your cache, spent on harder waves. */
+export type SupplyKey = 'banner' | 'medic';
+
+export const SUPPLIES: Record<SupplyKey, { name: string; icon: string; effect: string }> = {
+  banner: { name: 'War Banner', icon: '🚩', effect: '+30% power for one assault' },
+  medic: { name: 'Field Medics', icon: '✚', effect: 'no troop losses on one assault' },
+};
+
+export const SUPPLY_KEYS: SupplyKey[] = ['banner', 'medic'];
+
+/** Supplies can only be spent from this wave on, so the early ones are saved for later. */
+export const SUPPLY_USE_FROM = WAVE_STAGES.find((x) => x.key === 'normal')!.first;
+
 export function waveReward(n: number): Partial<Resources> {
-  const m = Math.pow(1.5, Math.max(0, n - 1));
+  const m = Math.pow(1.5, Math.min(n, 20) - 1) * (n > 20 ? Math.pow(n / 20, 1.5) : 1);
   return {
     gold: Math.ceil(70 * m),
     wood: Math.ceil(60 * m),

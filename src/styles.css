@@ -247,6 +247,19 @@ button {
   letter-spacing: 0.04em;
 }
 
+.pill.on {
+  color: var(--gold, #f0b34a);
+  border-color: currentColor;
+}
+
+.supply {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  width: 100%;
+}
+
 .pill {
   font-size: 10.5px;
   letter-spacing: 0.05em;
