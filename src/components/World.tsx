@@ -2,10 +2,22 @@ import { useState } from 'react';
 import type { GameState } from '../types';
 import {
   ISLANDS,
+  SUPPLIES,
+  SUPPLY_KEYS,
+  SUPPLY_USE_FROM,
+  WAVE_STAGES,
+  FINAL_WAVE,
+  WORLDS,
   ZONE_COLS,
+  forkFor,
+  isTowerWave,
+  waveFoe,
+  worldIndex,
   fmt,
   fmtTime,
   wavePower,
+  waveStage,
+  type SupplyKey,
   zoneHuntCost,
   zonePower,
   zoneScoutCost,
@@ -13,12 +25,16 @@ import {
 } from '../game/data';
 import {
   attackWave,
+  choosePath,
   huntZone,
+  pathOpen,
   isZoneReachable,
   powerOf,
   scoutJob,
   startScout,
+  supplyCount,
   troopPower,
+  tutorialStep,
 } from '../game/engine';
 import { Cost, JobRow, Note, type Act } from './common';
 
@@ -28,6 +44,15 @@ export default function World({ s, act }: { s: GameState; act: Act }) {
   const job = scoutJob(s);
   const mine = powerOf(s);
   const nextWave = s.wavesCleared + 1;
+  const stage = waveStage(nextWave);
+  const tut = tutorialStep(s);
+  const canUse = nextWave >= SUPPLY_USE_FROM;
+  const [use, setUse] = useState<SupplyKey[]>([]);
+  const wi = worldIndex(nextWave);
+  const fork = forkFor(nextWave, s.seed);
+  const forkState = s.paths?.[nextWave];
+  const open = pathOpen(s);
+  const using = use.filter((k) => canUse && supplyCount(s, k) > 0);
   const charted = s.zones.filter((z) => z.revealed).length;
   const reachable = isZoneReachable(s, zone.id);
 
@@ -35,31 +60,131 @@ export default function World({ s, act }: { s: GameState; act: Act }) {
     <div className="stack">
       <div className="card">
         <div className="card-head">
-          <h2>Campaign</h2>
+          <h2>
+            World {wi + 1} · {WORLDS[wi].name}
+          </h2>
           <span className="pill">Wave {nextWave} ahead</span>
         </div>
-        <Note>
-          Breaking a wave opens one more building plot, and the Command Center cannot outlevel your cleared waves. Power
-          is compared with a little luck — losing means troops.
-        </Note>
+        <div className="meta-row">
+          {WORLDS.slice(Math.max(0, wi - 1), wi + 3).map((w) => {
+            const i = WORLDS.indexOf(w);
+            return (
+              <span className={`pill ${i === wi ? 'on' : ''}`} key={w.name}>
+                {i < wi ? '✓ ' : i > wi ? '🔒 ' : '▶ '}
+                {i + 1}. {w.name}
+              </span>
+            );
+          })}
+          <span className="pill">
+            {wi + 1} / {WORLDS.length} worlds
+          </span>
+        </div>
+        <p className="hint">
+          {isTowerWave(nextWave) ? '🏰 Tower: ' : '☠ '}
+          <b>{waveFoe(nextWave)}</b>
+          {nextWave === WORLDS[wi].last && WORLDS[wi + 1] ? ` guards the road to ${WORLDS[wi + 1].name}.` : ''}
+        </p>
+        {fork && (
+          <div className="stack">
+            <Note>
+              The road forks before this tower. One path is safe; the others are ambushes that cost troops and a
+              stored supply. Read the signs and think it through.
+            </Note>
+            {fork.map((f, i) => {
+              const tried = forkState?.tried.includes(i);
+              const passed = tried && f.safe;
+              return (
+                <div className="form-row" key={f.name}>
+                  <button
+                    className={`btn ${passed ? 'primary' : ''}`}
+                    disabled={open || tried}
+                    onClick={() =>
+                      act((st) => {
+                        choosePath(st, i);
+                      })
+                    }
+                  >
+                    {passed ? '✓ ' : tried ? '✗ ' : ''}
+                    {f.name}
+                  </button>
+                  <span className="muted">{f.sign}</span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+        <div className="meta-row">
+          {WAVE_STAGES.map((x) => (
+            <span className={`pill ${x === stage ? 'on' : ''}`} key={x.key} title={`From wave ${x.first}`}>
+              {x === stage ? '▶ ' : ''}
+              {x.name} {x.first}+
+            </span>
+          ))}
+        </div>
+        {tut ? (
+          <Note>
+            <b>
+              Tutorial {nextWave}/5 {tut.done ? '✓' : '·'} {tut.task}.
+            </b>{' '}
+            {tut.done ? 'Done — assault the wave to continue.' : tut.how} Tutorial waves never cost troops.
+          </Note>
+        ) : (
+          <Note>
+            {stage.name} waves. Breaking a wave opens one more building plot, and the Command Center cannot outlevel your
+            cleared waves.{' '}
+            {stage.lossMul === 0
+              ? ''
+              : stage.lossMul < 1
+                ? `Losing here costs only ${Math.round(stage.lossMul * 100)}% of the usual troops.`
+                : 'Power is compared with a little luck — losing means troops.'}
+          </Note>
+        )}
         <div className="meta-row">
           <span className="pill">Cleared {s.wavesCleared}</span>
           <span className="pill">Enemy power {fmt(wavePower(nextWave))}</span>
-          <span className="pill">Your power {fmt(mine)}</span>
+          <span className="pill">Your power {fmt(mine * (using.includes('banner') ? 1.3 : 1))}</span>
         </div>
         <div className="form-row">
           <button
             className="btn primary"
-            disabled={troopPower(s) <= 0}
+            disabled={troopPower(s) <= 0 || (!!tut && !tut.done) || !open || nextWave > FINAL_WAVE}
             onClick={() =>
               act((st) => {
-                attackWave(st);
+                attackWave(st, using);
               })
             }
           >
             Assault Wave {nextWave}
           </button>
           {troopPower(s) <= 0 && <span className="muted">Train troops first.</span>}
+          {nextWave > FINAL_WAVE && <span className="muted">All {WORLDS.length} worlds conquered. More are coming.</span>}
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="card-head">
+          <h2>Supply cache</h2>
+          <span className="pill">{canUse ? 'Ready to use' : `Saved until wave ${SUPPLY_USE_FROM}`}</span>
+        </div>
+        <Note>
+          Tutorial, Beginner and Easy waves each drop a field supply, and hunts sometimes turn one up. They stay in your
+          save, so collect them early and spend them on the harder waves from wave {SUPPLY_USE_FROM}.
+        </Note>
+        <div className="stack">
+          {SUPPLY_KEYS.map((k) => {
+            const n = supplyCount(s, k);
+            return (
+              <label className="supply" key={k} title={SUPPLIES[k].effect}>
+                <input
+                  type="checkbox"
+                  disabled={!canUse || n <= 0}
+                  checked={using.includes(k)}
+                  onChange={(e) => setUse((u) => (e.target.checked ? [...u, k] : u.filter((x) => x !== k)))}
+                />{' '}
+                {SUPPLIES[k].icon} {SUPPLIES[k].name} × {n} · {SUPPLIES[k].effect}
+              </label>
+            );
+          })}
         </div>
       </div>
 

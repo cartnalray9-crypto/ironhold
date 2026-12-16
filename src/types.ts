@@ -113,6 +113,10 @@ export interface GameState {
   equipped: Partial<Record<Slot, string>>;
   zones: Zone[];
   wavesCleared: number;
+  /** Field supplies saved for harder waves. Missing in saves from before supplies existed. */
+  supplies?: Partial<Record<'banner' | 'medic', number>>;
+  /** Fork choices by wave: paths already tried, and whether the safe one was found. */
+  paths?: Record<string, { tried: number[]; through: boolean }>;
   log: LogEntry[];
   alliance: { code: string; name: string; members: Ally[] };
   stats: {
