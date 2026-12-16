@@ -1,7 +1,7 @@
 // Self-check for the wave stages, tutorial gates and supply cache: npx esbuild scripts/waves.check.ts --bundle --platform=node | node
 import assert from 'node:assert';
 import { FINAL_WAVE, WAVE_STAGES, WORLDS, forkFor, isTowerWave, waveFoe, wavePower, waveStage, SUPPLY_USE_FROM } from '../src/game/data';
-import { attackWave, choosePath, build, mergeBuilding, newGame, startGather, supplyCount, tutorialStep } from '../src/game/engine';
+import { attackWave, choosePath, upgradeBlocker, build, mergeBuilding, newGame, startGather, supplyCount, tutorialStep } from '../src/game/engine';
 
 for (let n = 2; n < 90; n++) {
   // a tower is tougher than the waves around it; otherwise every wave is harder than the last
@@ -81,3 +81,14 @@ assert.equal(supplyCount(s, 'banner'), b - 1);
 assert.equal(supplyCount(s, 'medic'), m - 1);
 assert.equal(s.troops.army['1'], 1, 'medics prevent losses');
 console.log('waves check ok', WORLDS[1].name, WORLDS[499].name, [1, 5, 6, 12, 13, 20, 21, 35, 171, 771, 7505].map((n) => `${n}:${Math.round(wavePower(n))}`).join(' '));
+
+// Command Center upgrades say why they are blocked.
+{
+  const g = newGame('CC');
+  const cc = g.buildings.find((x) => x.kind === 'command')!;
+  assert.match(upgradeBlocker(g, cc)!, /Clear 2 campaign waves/);
+  g.wavesCleared = 2;
+  assert.equal(upgradeBlocker(g, cc), null, 'CC 2 is affordable at the start');
+  g.resources.stone = 0;
+  assert.match(upgradeBlocker(g, cc)!, /Stone/);
+}

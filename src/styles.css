@@ -292,6 +292,12 @@ button {
   color: #bfd0da;
 }
 
+.warnline {
+  color: #f0a35a;
+  font-size: 13px;
+  margin: 6px 0 0;
+}
+
 .okline {
   color: #9fe6b7;
   font-size: 12.5px;

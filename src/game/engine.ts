@@ -384,43 +384,38 @@ export function build(s: GameState, kind: BuildingKind, island: number, plot: nu
   return true;
 }
 
+/** Why this building can't start its next upgrade right now, or null if it can. */
+export function upgradeBlocker(s: GameState, b: Building): string | null {
+  if (s.jobs.some((j) => j.type === 'upgrade' && j.buildingUid === b.uid)) return 'That building is already upgrading.';
+  const target = b.level + 1;
+  if (b.kind === 'command') {
+    if (target > MAX_HQ) return `The Command Center caps at Level ${MAX_HQ}.`;
+    const need = hqWaveGate(target);
+    if (s.wavesCleared < need) {
+      return `Clear ${need} campaign waves before the Command Center can reach Level ${target} (you have ${s.wavesCleared}). Waves are on the Map tab.`;
+    }
+  } else if (b.level >= s.research.construction) {
+    return `${BUILDINGS[b.kind].name} is at your Structure Level (Lv ${s.research.construction}). Raise Structure Level research, or merge two identical Lv ${b.level} buildings.`;
+  }
+  if (activeBuilders(s) >= builderLimit(s)) return `All ${builderLimit(s)} build crews are busy.`;
+  const cost = costFor(b.kind, target);
+  const short = RES_KEYS.filter((k) => s.resources[k] < (cost[k] ?? 0)).map(
+    (k) => `${fmt((cost[k] ?? 0) - s.resources[k])} ${RES_META[k].name}`,
+  );
+  if (short.length) return `Not enough resources: need ${short.join(', ')} more. Gather or build producers on Base.`;
+  return null;
+}
+
 export function upgradeBuilding(s: GameState, buildingUid: string): boolean {
   const b = s.buildings.find((x) => x.uid === buildingUid);
   if (!b) return false;
-  if (s.jobs.some((j) => j.type === 'upgrade' && j.buildingUid === buildingUid)) {
-    pushLog(s, 'That building is already upgrading.', 'warn');
-    return false;
-  }
   const target = b.level + 1;
-
-  if (b.kind === 'command') {
-    if (target > MAX_HQ) {
-      pushLog(s, `The Command Center caps at Level ${MAX_HQ}.`, 'warn');
-      return false;
-    }
-    const need = hqWaveGate(target);
-    if (s.wavesCleared < need) {
-      pushLog(s, `Clear ${need} campaign waves before the Command Center can reach Level ${target}.`, 'warn');
-      return false;
-    }
-  } else if (b.level >= s.research.construction) {
-    pushLog(
-      s,
-      `${BUILDINGS[b.kind].name} is at your Structure Level (Lv ${s.research.construction}). Raise Structure Level research, or merge two identical Lv ${b.level} buildings.`,
-      'warn',
-    );
-    return false;
-  }
-
-  if (activeBuilders(s) >= builderLimit(s)) {
-    pushLog(s, `All ${builderLimit(s)} build crews are busy.`, 'warn');
+  const blocked = upgradeBlocker(s, b);
+  if (blocked) {
+    pushLog(s, blocked, 'warn');
     return false;
   }
   const cost = costFor(b.kind, target);
-  if (!canAfford(s, cost)) {
-    pushLog(s, 'Not enough resources for that upgrade.', 'warn');
-    return false;
-  }
   pay(s, cost);
   const seconds = Math.max(2, Math.round(timeFor(b.kind, target) * (1 - heroBonus(s, 'build'))));
   s.jobs.push({
