@@ -11,7 +11,6 @@ import {
   costFor,
   fmt,
   fmtTime,
-  hqWaveGate,
   islandOpen,
   isPlotUnlocked,
   mergeCapOf,
@@ -32,6 +31,7 @@ import {
   moveBuilding,
   productionRates,
   startGather,
+  upgradeBlocker,
   upgradeBuilding,
 } from '../game/engine';
 import { Cost, Note, type Act, type TabKey } from './common';
@@ -200,6 +200,7 @@ export default function Base({ s, act, island, setIsland, selectedUid, setSelect
                 <Cost cost={costFor(selected.kind, selected.level + 1)} />
                 <button
                   className="btn primary"
+                  disabled={!!upgradeBlocker(s, selected)}
                   onClick={() =>
                     act((st) => {
                       upgradeBuilding(st, selected.uid);
@@ -212,10 +213,8 @@ export default function Base({ s, act, island, setIsland, selectedUid, setSelect
             )}
           </div>
 
-          {selected.kind === 'command' && selected.level < 80 && (
-            <Note>
-              Next Command Center level needs {hqWaveGate(selected.level + 1)} campaign waves cleared.
-            </Note>
+          {upgradeBlocker(s, selected) && !(selected.kind !== 'command' && selected.level >= s.research.construction) && (
+            <p className="warnline">{upgradeBlocker(s, selected)}</p>
           )}
 
           {selected.kind !== 'command' && (

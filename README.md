@@ -40,6 +40,18 @@ Construction, research, training, scouting and gathering all run in real time an
 while the game is closed (production is credited for up to 12 hours). Build crews are
 `2 + floor(HQ / 10)`; one research project at a time; one training batch per branch.
 
+### Campaign stages and the supply cache
+Waves come in stages (`WAVE_STAGES` in `src/game/data.ts`): **Tutorial** 1–5, **Beginner** 6–12,
+**Easy** 13–20, **Normal** 21–35, **Hard** 36–55 and **Veteran** 56+. Each stage grows enemy power
+a little faster than the one before. The five tutorial waves each teach one step (assault, gather,
+build, merge, Research Center); the assault unlocks once the step is done, and tutorial waves never
+cost troops. Beginner and Easy losses are reduced.
+
+Tutorial, Beginner and Easy waves each drop a field supply (War Banner: +30% power; Field Medics:
+no losses), and hunts sometimes turn one up. Supplies are kept in the save and can only be spent
+from wave 21, so what you collect early carries you through the harder stages.
+Check: `npx esbuild scripts/waves.check.ts --bundle --platform=node | node`.
+
 ### Troops
 Army, Navy and Air branches train from Barracks / Shipyard / Air Base. Two units of the
 same tier combine into one of the next tier, capped by `min(Unit Force research, building
